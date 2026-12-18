@@ -60,12 +60,19 @@ fi
 
 say "3 of 5  Private Python folder and the Whisper model (a few minutes, at lowest priority)"
 if [ ! -x "$DIR/venv/bin/python" ]; then
-  if ! "$PY" -m venv "$DIR/venv" >/dev/null 2>&1; then
-    rm -rf "$DIR/venv"
-    stop "python3 cannot make a private folder here (the python3-venv package is missing). Nothing was started. Tell Claude."
+  if [ "${USE_UV:-}" != "yes" ] && "$PY" -m venv "$DIR/venv" >/dev/null 2>&1; then :
+  else
+    # This server's Python cannot make a private folder by itself (python3-venv is not installed).
+    # Rather than install a system package, use "uv": one self-contained program kept inside our own folder.
+    rm -rf "$DIR/venv"; mkdir -p "$DIR/bin"
+    case "$(uname -m)" in x86_64) UV_ARCH=x86_64;; aarch64|arm64) UV_ARCH=aarch64;; *) stop "unknown processor type $(uname -m).";; esac
+    curl -fsSL "https://github.com/astral-sh/uv/releases/latest/download/uv-${UV_ARCH}-unknown-linux-gnu.tar.gz" | tar -xz -C "$DIR/bin" --strip-components=1 \
+      || stop "could not download the uv program. Nothing was started."
+    "$DIR/bin/uv" venv --quiet --seed --python "$PY" "$DIR/venv" || stop "could not make the private Python folder. Nothing was started."
+    note "Private Python folder made with uv (no system package installed)."
   fi
 fi
-nice -n 19 "$DIR/venv/bin/pip" install --quiet --disable-pip-version-check --no-cache-dir -r "$DIR/requirements.txt" || stop "could not install the Python parts. Nothing was started."
+nice -n 19 "$DIR/venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir -r "$DIR/requirements.txt" || stop "could not install the Python parts. Nothing was started."
 if [ ! -s "$DIR/model/model.bin" ]; then
   nice -n 19 env HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_TELEMETRY=1 "$DIR/venv/bin/python" -c "from faster_whisper import download_model; download_model('${WHISPER_MODEL:-base.en}', output_dir='$DIR/model')" >/dev/null 2>&1 \
     || stop "could not download the Whisper model. Nothing was started."
