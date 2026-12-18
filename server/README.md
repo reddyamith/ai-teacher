@@ -25,7 +25,18 @@ The installer checks the server first and stops without changing anything if Doc
 memory is short, or the market is open (it asks before building in market hours).
 At the end it prints two things to do: add the web address in Cloudflare, and open a set-up link on the iPhone.
 
-## Day to day
+### On a server without Docker
+
+Run this as root instead. It installs no system packages: it makes a private Python folder in
+`/opt/ai-teacher-speech` and one capped systemd service called `ai-teacher-speech`, with the same limits.
+
+    curl -fsSL https://raw.githubusercontent.com/reddyamith/ai-teacher/main/server/install-service.sh | bash
+
+In that case the settings are in `/opt/ai-teacher-speech/config/`, you stop and start it with
+`systemctl stop ai-teacher-speech` and `systemctl start ai-teacher-speech`, and you remove it with
+`bash /opt/ai-teacher-speech/uninstall-service.sh`.
+
+## Day to day (Docker install)
 
 | To do this | Do this |
 |---|---|
