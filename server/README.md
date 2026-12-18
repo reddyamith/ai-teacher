@@ -9,7 +9,7 @@ It uses the free, open-source Whisper model. Nothing is paid for and no recordin
 | | |
 |---|---|
 | Processor | at most 1.5 of the 4 cores, and always last in line behind everything else |
-| Memory | at most 1 GB while awake; about 60 MB while resting |
+| Memory | about 300 MB while working (hard limit 1 GB); about 120 MB while resting |
 | Awake | 4 pm to 4 am India time on market days; all day Saturday, Sunday and on the dates in `config/holidays.txt` |
 | Resting | 4 am to 4 pm on market days. It answers "resting" and does no speech work. The model is taken out of memory |
 | Who can use it | only a device that has the secret key |

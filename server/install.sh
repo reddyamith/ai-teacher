@@ -40,7 +40,7 @@ note "Docker: ok"
 
 free_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
 disk_mb=$(df -Pm "$HOME" | awk 'NR==2 {print $4}')
-note "Free memory: ${free_mb} MB (the helper may use up to 1024 MB while awake, about 60 MB while resting)"
+note "Free memory: ${free_mb} MB (the helper uses about 300 MB while working, about 120 MB while resting, hard limit 1024 MB)"
 note "Free disk:   ${disk_mb} MB (the helper needs about 1500 MB)"
 [ "${free_mb:-0}" -ge 1500 ] || stop "less than 1500 MB of memory is free. Not installing, to keep the trading app safe."
 [ "${disk_mb:-0}" -ge 3000 ] || stop "less than 3000 MB of disk is free."

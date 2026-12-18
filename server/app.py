@@ -153,6 +153,11 @@ def drop_model():
         if _model is not None:
             _model = None
             gc.collect()
+            try:  # hand the freed memory back to the server straight away
+                import ctypes
+                ctypes.CDLL("libc.so.6").malloc_trim(0)
+            except Exception:
+                pass
 
 
 def sleeper():
