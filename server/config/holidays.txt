@@ -1,0 +1,9 @@
+# Market holidays. On these dates the helper is awake all day.
+# One date per line, written year-month-day. Anything after the date is just a note for you.
+# Save the file and it is picked up within a minute.
+
+2026-12-25  Christmas
+2027-01-26  Republic Day
+
+# Add the rest of the 2027 NSE holiday list here when you have it, for example:
+# 2027-08-15  Independence Day

@@ -212,6 +212,10 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:6px 0 -6px;text-tran
         <button class="btn" id="helperToggle"></button>
         <button class="btn" id="resetBtn">Clear the record</button>
       </div>
+      <div class="row" id="helperLine" hidden style="justify-content:flex-start;margin-top:10px;align-items:center">
+        <span id="helperText" style="color:var(--muted);font-size:14px"></span>
+        <button class="btn" id="helperOff">Remove from this device</button>
+      </div>
       <div class="row" id="resetAsk" hidden style="justify-content:flex-start;margin-top:10px">
         <span>Clear everything the teacher has recorded?</span>
         <button class="btn pri" id="resetYes">Yes, clear</button><button class="btn" id="resetNo">Keep it</button>
@@ -220,7 +224,7 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:6px 0 -6px;text-tran
   </main>
 </section>
 
-<script src="teacher-data.js?v=10"></script>
-<script src="teacher.js?v=10"></script>
+<script src="teacher-data.js?v=11"></script>
+<script src="teacher.js?v=11"></script>
 </body>
 </html>

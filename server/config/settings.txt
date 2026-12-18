@@ -1,0 +1,21 @@
+# AI Teacher speech helper: settings.
+# Change a value, save the file, and it is picked up within a minute. No restart needed.
+
+# Clock used for all the times below.
+TIMEZONE=Asia/Kolkata
+
+# On market days (Monday to Friday, except the dates in holidays.txt) the helper is awake
+# only from WEEKDAY_OPEN_FROM until WEEKDAY_OPEN_UNTIL the next morning. The rest of the day it rests.
+# 16:00 and 04:00 mean: awake 4 pm to 4 am, resting 4 am to 4 pm.
+WEEKDAY_OPEN_FROM=16:00
+WEEKDAY_OPEN_UNTIL=04:00
+
+# Saturday and Sunday: awake all day (yes) or follow the weekday hours (no).
+WEEKENDS_OPEN_ALL_DAY=yes
+
+# Web addresses of the teacher page that are allowed to use the helper (comma between them).
+ALLOWED_ORIGINS=https://reddyamith.github.io, https://getdelegra.com, https://www.getdelegra.com
+
+# Longest recording accepted, in seconds, and how many recordings per minute.
+MAX_CLIP_SECONDS=10
+MAX_CLIPS_PER_MINUTE=30

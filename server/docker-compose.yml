@@ -1,0 +1,36 @@
+# AI Teacher speech helper. Kept small on purpose so the trading app always comes first.
+services:
+  speech:
+    build:
+      context: .
+      args:
+        WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+    image: ai-teacher-speech
+    container_name: ai-teacher-speech
+    restart: unless-stopped
+    user: "${SVC_UID:-10001}:${SVC_GID:-10001}"
+    ports:
+      - "127.0.0.1:${SPEECH_PORT:-8765}:8765"   # this machine only; the outside world comes through the Cloudflare tunnel
+    volumes:
+      - ./config:/config:ro
+    # ---- limits ----
+    cpus: "1.5"            # never more than one and a half of the 4 processor cores
+    cpu_shares: 64         # and when the server is busy, everything else goes first (normal is 1024)
+    mem_limit: 1g          # never more than 1 GB of memory
+    memswap_limit: 1g
+    pids_limit: 64
+    oom_score_adj: 500     # if memory ever runs short, this is stopped first, not the trading app
+    # ---- locked down ----
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "2m", max-file: "2" }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/status',timeout=4)"]
+      interval: 60s
+      timeout: 6s
+      retries: 3

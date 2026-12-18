@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v10';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v11';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -129,8 +129,8 @@
   /* ---------- 4. listening ---------- */
   let dict = null, dictState = 'idle', sampleFn = null, sampleOK = false, micDenied = false;
   let onWords = null, finals = '', partial = '';
-  const micReady = () => !!dict && !micDenied && !DB.helper;
-  let isNative = false, lastMicError = '', lastVoiceEnd = 0, held = null, holding = false;
+  const micReady = () => !!dict && !micDenied && !DB.helper && !(isServer && helperAway());
+  let isNative = false, isServer = false, lastMicError = '', lastVoiceEnd = 0, held = null, holding = false;
   // iPhone and iPad need the one-open-session way of listening; Android and computers work best with a fresh session per turn
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   // iPhones go deaf when the page keeps switching between "speaker only" and "microphone" modes.
@@ -194,7 +194,113 @@
       stop() { return new Promise(res => { if (!r) return res(); const old = r; r = null; old.onresult = old.onerror = old.onstart = null; old.onend = () => res(); try { old.stop(); } catch (e) { try { old.abort(); } catch (e2) {} } lastOff = Date.now(); diag('mic off'); state('idle', 'stopped'); setTimeout(res, 900); }); }
     };
   }
-  if (!(window.claude && window.claude.use)) setTimeout(() => useMic(nativeMic()), 0);
+
+  /* ---------- 4b. our own listening helper (iPhone and iPad) ----------
+     Safari's built-in speech recognition goes deaf after the first answer. When this device has been given
+     the helper's address and key (by opening the set-up link once), the page records the child's answer itself,
+     sends the short clip to the helper, and gets the words back. The helper rests during market hours. */
+  const SPEECH_STORE = 'ai-teacher-speech';
+  let SP = null, justLinked = false, onBusy = null;
+  const spState = { open: true, opens: '', down: false, badKey: false, fails: 0 };
+  try { SP = JSON.parse(localStorage.getItem(SPEECH_STORE) || 'null'); } catch (e) {}
+  (function readSetUpLink() {
+    const u = /[#&]speech=([^&]+)/.exec(location.hash), k = /[#&]key=([^&]+)/.exec(location.hash);
+    if (!u || !k) return;
+    try { const url = decodeURIComponent(u[1]).replace(/\/+$/, ''); if (/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(url)) { SP = { url, key: decodeURIComponent(k[1]) }; localStorage.setItem(SPEECH_STORE, JSON.stringify(SP)); justLinked = true; } } catch (e) {}
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} // take the key out of the address bar
+  })();
+  const helperAway = () => !spState.open || spState.down || spState.badKey;
+  const restingText = () => 'The teacher is resting. Come back after ' + (spState.opens || '4 pm') + '.';
+  function checkHelper() {
+    if (!SP || !isServer) return Promise.resolve();
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 7000);
+    return fetch(SP.url + '/status', { cache: 'no-store', signal: ctl.signal }).then(r => r.json()).then(j => { spState.open = !!j.open; spState.opens = j.opens || ''; spState.down = false; spState.fails = 0; diag(j.open ? 'helper awake' : 'helper resting'); },
+      () => { spState.down = true; diag('helper unreachable'); }).then(() => { clearTimeout(timer); refreshMicNote(); L.active && L.syncHelper(); });
+  }
+  function showChecking() { const mic = $('mic'); mic.className = 'micbtn'; mic.textContent = '💭'; $('state').textContent = tr('check'); }
+  // 16 kHz, one channel, 16-bit WAV: small to send and simple for the helper to read
+  function toWav(chunks, rate) {
+    let n = 0; chunks.forEach(c => n += c.length);
+    const all = new Float32Array(n); let o = 0; chunks.forEach(c => { all.set(c, o); o += c.length; });
+    const step = rate / 16000, len = Math.floor(n / step), buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf);
+    const str = (at, t) => { for (let i = 0; i < t.length; i++) v.setUint8(at + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, len * 2, true);
+    for (let i = 0; i < len; i++) { const a = Math.floor(i * step), b = Math.min(n, Math.max(a + 1, Math.floor((i + 1) * step))); let sum = 0; for (let j = a; j < b; j++) sum += all[j];
+      const x = Math.max(-1, Math.min(1, sum / (b - a))); v.setInt16(44 + i * 2, x < 0 ? x * 32768 : x * 32767, true); }
+    return buf;
+  }
+  function serverMic() {
+    const AC = window.AudioContext || window.webkitAudioContext; let framed = true;
+    try { framed = window.top !== window.self; } catch (e) {}
+    if (!SP || !AC || framed || !window.fetch || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+    isServer = true;
+    const cb = {}; let ctx = null, stream = null, nodes = [], session = 0, on = false;
+    const state = (st, reason) => { on = st === 'listening'; cb.s && cb.s({ state: st, reason }); };
+    function closeInput() {
+      nodes.forEach(n => { try { n.onaudioprocess = null; n.disconnect(); } catch (e) {} }); nodes = [];
+      if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} stream = null; micOffAt = Date.now(); }
+    }
+    // listen until the child has spoken and then gone quiet, keeping only that part
+    function capture(my) {
+      const rate = ctx.sampleRate, pre = [], kept = [];
+      let speaking = false, loud = 0, quietMs = 0, spokenMs = 0, noise = 0.004, frames = 0, done = false;
+      const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(2048, 1, 1), mute = ctx.createGain(); mute.gain.value = 0;
+      nodes = [src, proc, mute];
+      proc.onaudioprocess = ev => {
+        if (done || my !== session) return;
+        const d = ev.inputBuffer.getChannelData(0), ms = d.length / rate * 1000; let sum = 0;
+        for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+        const rms = Math.sqrt(sum / d.length), limit = Math.max(0.015, noise * 3.5); frames++;
+        if (frames === 2) diag('audio');
+        if (!speaking) {
+          if (frames > 4 && rms < limit) noise = noise * 0.9 + rms * 0.1;
+          pre.push(new Float32Array(d)); if (pre.length > 8) pre.shift();
+          loud = rms > limit && frames > 4 ? loud + 1 : 0;
+          if (loud >= 2) { speaking = true; pre.forEach(c => kept.push(c)); diag('speech'); onBusy && onBusy(); }
+        } else {
+          kept.push(new Float32Array(d)); spokenMs += ms; quietMs = rms > limit * 0.7 ? 0 : quietMs + ms;
+          if ((quietMs >= 1100 && spokenMs >= 500) || spokenMs >= 7000) { done = true; send(my, kept, rate); }
+        }
+      };
+      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    }
+    async function send(my, kept, rate) {
+      closeInput(); showChecking(); diag('send'); let text = '';
+      const it = L.queue[L.i], ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 9000);
+      try {
+        const res = await fetch(SP.url + '/transcribe?hint=' + encodeURIComponent(it ? it.speak : ''), { method: 'POST', cache: 'no-store', signal: ctl.signal,
+          headers: { 'content-type': 'audio/wav', 'x-teacher-key': SP.key }, body: toWav(kept, rate) });
+        const j = await res.json(); spState.fails = 0;
+        if (j.resting) { spState.open = false; spState.opens = j.opens || ''; diag('helper resting'); }
+        else if (res.status === 401) { spState.badKey = true; diag('key refused'); }
+        else if (j.error) diag('helper ' + j.error);
+        else { text = String(j.text || '').trim(); diag('got "' + text.slice(-18) + '"' + (j.ms ? ' ' + j.ms + 'ms' : '')); }
+      } catch (e) { diag('helper no answer'); if (++spState.fails >= 2) spState.down = true; }
+      clearTimeout(timer);
+      if (helperAway()) refreshMicNote();
+      if (my !== session) return;
+      if (text) cb.w && cb.w({ text, final: true });
+      state('idle', 'stopped');
+    }
+    return {
+      mark() {}, onPartial(f) { cb.p = f; }, onFinal(f) { cb.f = f; }, onWhole(f) { cb.w = f; }, onState(f) { cb.s = f; },
+      start() {
+        if (on) return Promise.resolve();
+        const my = ++session; closeInput();
+        // the sound engine must be switched on inside a tap the first time
+        try { ctx = ctx || new AC(); if (ctx.state !== 'running') ctx.resume(); } catch (e) { diag('mic failed'); return Promise.reject({ code: 'failed' }); }
+        return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(st => {
+          if (my !== session) { st.getTracks().forEach(t => t.stop()); throw { code: 'ended' }; }
+          stream = st; capture(my); diag('mic on'); state('listening');
+        }, e => { const name = e && e.name || 'failed'; diag('mic ' + name); lastMicError = name; throw { code: name === 'NotAllowedError' || name === 'SecurityError' ? 'not_granted' : 'failed' }; });
+      },
+      stop() { session++; const was = on || !!stream; closeInput(); if (was) { diag('mic off'); state('idle', 'stopped'); } return new Promise(r => setTimeout(r, was ? 100 : 0)); }
+    };
+  }
+  // iPhone and iPad use the helper when this device has been set up for it; everything else keeps the browser's own free recognition
+  const pickMic = () => (SP && (isIOS || !(window.SpeechRecognition || window.webkitSpeechRecognition)) && serverMic()) || nativeMic();
+  if (!(window.claude && window.claude.use)) setTimeout(() => { useMic(pickMic()); checkHelper(); }, 0);
   if (window.claude && window.claude.use) {
     window.claude.use('dictation').then(d => useMic(d || nativeMic())).catch(() => useMic(nativeMic()));
     window.claude.use('tts').then(t => { ttsCap = t || null; }).catch(() => {});
@@ -204,6 +310,11 @@
   setTimeout(refreshMicNote, 4000);
   function refreshMicNote() {
     const n = $('micNote');
+    if (isServer && !micDenied && !DB.helper && helperAway()) { n.hidden = false;
+      n.textContent = !spState.open ? restingText() + ' Until then a grown-up can listen and tap the buttons in the lesson.'
+        : spState.badKey ? 'The listening helper did not accept this device. Open the set-up link again. Until then a grown-up can listen and tap the buttons.'
+        : 'The listening helper cannot be reached right now. A grown-up can listen and tap the buttons in the lesson.'; return; }
+    if (isServer && justLinked) { n.hidden = false; n.textContent = 'The listening helper is connected on this device.'; return; }
     if (dict && !micDenied) { n.hidden = true; return; }
     n.hidden = false;
     n.textContent = micDenied ? (lastMicError === 'service-not-allowed' ? 'This phone has speech recognition switched off. On iPhone turn on Settings > General > Keyboard > Enable Dictation, then reload. Until then a grown-up can listen and tap the buttons.' : 'The microphone could not start on this page (' + (lastMicError || 'blocked') + '). Allow the microphone for this site and reload. Until then a grown-up can listen and tap the buttons.')
@@ -220,7 +331,7 @@
     let p; try { p = dict.start(); } catch (e) { return Promise.resolve(false); }
     return Promise.resolve(p).then(() => { tapFails = 0; return true; }, err => { if ((err && err.code === 'not_granted') || (fromTap && ++tapFails >= 2)) { micDenied = true; refreshMicNote(); } return false; });
   }
-  async function stopMic(force) { onDictState = null; if (continuous && !force) return; if (isNative && dictState === 'listening') micOffAt = Date.now() + 1; if (dict && (force || isNative || dictState === 'listening')) { try { await Promise.race([dict.stop(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} } }
+  async function stopMic(force) { onDictState = null; if (continuous && !force) return; if ((isNative || isServer) && dictState === 'listening') micOffAt = Date.now() + 1; if (dict && (force || isNative || isServer || dictState === 'listening')) { try { await Promise.race([dict.stop(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} } }
 
   /* ---------- 5. checking ---------- */
   const STOP = new Set(['a', 'an', 'the', 'is', 'are', 'am', 'for', 'i', 'my', 'with', 'and', 'to', 'of', 'in', 'on', 'it', 'has', 'say', 'you', 'oh', 'okay', 'ok']);
@@ -345,13 +456,14 @@
   async function listen(run) {
     if (!micReady()) { setState('helper'); L.syncHelper(); return; }
     const started = await startMic(); if (run !== L.run) return;
-    if (!started) { if (micDenied) { setState('helper'); L.syncHelper(); } else { L.wantContinuous = true; setState('tap'); } return; }
+    if (!started) { if (micDenied || !micReady()) { setState('helper'); L.syncHelper(); } else { L.wantContinuous = !isServer; setState('tap'); } return; }
     hearing(run);
   }
   function hearing(run) {
     const it = L.queue[L.i]; setState('listen'); $('heard').textContent = ''; L.restarts = 0;
     const armSilence = () => { clearTimeout(silenceTimer); silenceTimer = setTimeout(() => { if (run === L.run) nudge(run); }, 11000); };
     armSilence();
+    onBusy = () => { if (run === L.run && L.phase === 'listen') { clearTimeout(silenceTimer); silenceTimer = setTimeout(() => { if (run === L.run) nudge(run); }, 22000); } };
     onWords = isFinal => {
       if (run !== L.run) return;
       const h = heardText(); $('heard').textContent = h ? '“' + h + '”' : '';
@@ -362,7 +474,7 @@
       clearTimeout(settleTimer);
       settleTimer = setTimeout(() => { if (run === L.run) { onWords = null; clearTimers(); wrong(run, heardText()); } }, isFinal ? 1300 : 4500);
     };
-    onDictState = state => { if (state === 'idle' && run === L.run && L.phase === 'listen') { const h = heardText(); if (h) { onWords = null; clearTimers(); isRight(it, h) ? right(run, h) : wrong(run, h); } else if (++L.restarts > 3) { clearTimers(); setState('tap'); } else startMic().then(ok => { if (run !== L.run || L.phase !== 'listen') return; if (!ok) { clearTimers(); setState(micDenied ? 'helper' : 'tap'); L.syncHelper(); } }); } };
+    onDictState = state => { if (state === 'idle' && run === L.run && L.phase === 'listen') { const h = heardText(); if (h) { onWords = null; clearTimers(); isRight(it, h) ? right(run, h) : wrong(run, h); } else if (++L.restarts > 3) { clearTimers(); setState('tap'); } else startMic().then(ok => { if (run !== L.run || L.phase !== 'listen') return; if (!ok) { clearTimers(); setState(micDenied || !micReady() ? 'helper' : 'tap'); L.syncHelper(); } else if (isServer) setState('listen'); }); } };
   }
   // the child said nothing: say the prompt once more, then wait quietly for a tap
   async function nudge(run) {
@@ -413,7 +525,7 @@
   function startLesson(items, title, topic, viaTap) {
     if (!items.length) return;
     Object.assign(L, { active: true, queue: items.slice(), i: 0, tries: 0, results: [], title, topic, redo: new Set(), nudges: 0, wantContinuous: false });
-    $('lessonTitle').textContent = title; show('lesson'); L.syncHelper(); drawItem(); warmSample();
+    $('lessonTitle').textContent = title; show('lesson'); L.syncHelper(); drawItem(); warmSample(); justLinked = false; checkHelper();
     // the first microphone start must come straight from the tap, before any speaking
     primeVoice(); if (micReady()) holdMic(); if (isNative && isIOS) continuous = true;
     if (micReady() && !isNative && dictState !== 'listening') { try { dict.start().then(() => stopMic(true).then(() => teach()), err => { if (err && err.code === 'not_granted') { micDenied = true; refreshMicNote(); } teach(); }); } catch (e) { teach(); } }
@@ -432,11 +544,11 @@
     show('done'); speak([{ t: tr('done'), l: DB.lang }]);
   }
   function endLesson() { L.run++; hush(); clearTimers(); onWords = null; stopMic(true); continuous = false; releaseMic(); if (L.results.some(Boolean)) finish(); else { L.active = false; show('home'); } }
-  L.syncHelper = () => { const h = $('helper'); h.hidden = micReady() && !isIOS; $('helperNote').textContent = DB.helper ? 'Grown-up mode. Listen and tap.' : micReady() ? 'If the microphone misses it, a grown-up can tap.' : 'No microphone here. A grown-up listens and taps.'; };
+  L.syncHelper = () => { const h = $('helper'); h.hidden = micReady() && !isIOS; $('helperNote').textContent = DB.helper ? 'Grown-up mode. Listen and tap.' : isServer && !micDenied && !spState.open ? restingText() + ' A grown-up can listen and tap.' : micReady() ? 'If the microphone misses it, a grown-up can tap.' : 'No microphone here. A grown-up listens and taps.'; };
 
   $('mic').addEventListener('click', () => {
     if (!L.active) return;
-    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; onWords = null; clearTimers(); primeVoice(); holdMic(); (isNative ? stopMic(true) : Promise.resolve()).then(() => startMic(true)).then(ok => { if (run !== L.run) return; if (ok) { if (L.wantContinuous || (isNative && isIOS)) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
+    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; onWords = null; clearTimers(); primeVoice(); holdMic(); (isNative || isServer ? stopMic(true) : Promise.resolve()).then(() => startMic(true)).then(ok => { if (run !== L.run) return; if (ok) { if (!isServer && (L.wantContinuous || (isNative && isIOS))) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied || !micReady()) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
     else if (L.phase === 'helper') { hush(); teach(); }
   });
   $('sayAgain').addEventListener('click', () => { if (L.active) { L.run++; hush(); primeVoice(); teach(); } });
@@ -511,11 +623,13 @@
     document.querySelectorAll('[data-rate]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.rate === DB.rate)));
     $('helperToggle').textContent = DB.helper ? 'Grown-up listens: on' : 'Grown-up listens: off';
     $('resetAsk').hidden = true;
+    const hl = $('helperLine'); if (hl) { hl.hidden = !SP; if (SP) { $('helperText').textContent = 'Listening helper: ' + SP.url.replace(/^https:\/\//, '') + (!isServer ? ' (not used on this device)' : spState.badKey ? ' · key refused' : spState.down ? ' · cannot be reached' : spState.open ? ' · awake' : ' · resting until ' + (spState.opens || '4 pm')); } }
   }
   $('openReport').addEventListener('click', () => show('report'));
   document.querySelectorAll('[data-rate]').forEach(b => b.addEventListener('click', () => { DB.rate = +b.dataset.rate; save(); drawReport(); speak([{ t: 'Three ones are three.' }]); }));
   $('helperToggle').addEventListener('click', () => { DB.helper = !DB.helper; save(); drawReport(); });
   $('resetBtn').addEventListener('click', () => { $('resetAsk').hidden = false; });
+  $('helperOff').addEventListener('click', () => { try { localStorage.removeItem(SPEECH_STORE); } catch (e) {} location.reload(); });
   $('resetNo').addEventListener('click', () => { $('resetAsk').hidden = true; });
   $('resetYes').addEventListener('click', () => { DB.items = {}; DB.sessions = []; save(); drawReport(); });
   $('adviceBtn').addEventListener('click', async () => {
@@ -529,7 +643,7 @@
   });
 
   // leaving the page (another app or tab) switches the microphone and voice off; a tap on the mic carries on
-  document.addEventListener('visibilitychange', () => { if (document.hidden && L.active) { L.run++; hush(); clearTimers(); onWords = null; stopMic(true); continuous = false; releaseMic(); setState('tap'); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHelper(); if (document.hidden && L.active) { L.run++; hush(); clearTimers(); onWords = null; stopMic(true); continuous = false; releaseMic(); setState('tap'); } });
   window.addEventListener('pagehide', () => { hush(); stopMic(true); releaseMic(); });
   $('ver').textContent = BUILD;
   setLang(DB.lang); show('home');
