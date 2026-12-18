@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v9';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v10';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -432,7 +432,7 @@
     show('done'); speak([{ t: tr('done'), l: DB.lang }]);
   }
   function endLesson() { L.run++; hush(); clearTimers(); onWords = null; stopMic(true); continuous = false; releaseMic(); if (L.results.some(Boolean)) finish(); else { L.active = false; show('home'); } }
-  L.syncHelper = () => { const h = $('helper'); h.hidden = micReady(); $('helperNote').textContent = DB.helper ? 'Grown-up mode. Listen and tap.' : 'No microphone here. A grown-up listens and taps.'; };
+  L.syncHelper = () => { const h = $('helper'); h.hidden = micReady() && !isIOS; $('helperNote').textContent = DB.helper ? 'Grown-up mode. Listen and tap.' : micReady() ? 'If the microphone misses it, a grown-up can tap.' : 'No microphone here. A grown-up listens and taps.'; };
 
   $('mic').addEventListener('click', () => {
     if (!L.active) return;
