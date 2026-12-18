@@ -121,6 +121,10 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:6px 0 -6px;text-tran
   </div>
   <main>
     <div class="note" id="micNote" hidden></div>
+    <div class="note" id="linkBox" hidden style="margin-top:8px">
+      <div style="display:flex;gap:8px"><input id="linkIn" type="text" inputmode="url" autocomplete="off" autocapitalize="off" placeholder="Paste the set-up link here" style="flex:1;min-width:0;font-size:16px;padding:10px;border:1px solid #d6b98a;border-radius:10px"><button class="btn pri" id="linkGo">Connect</button></div>
+      <div id="linkMsg" style="margin-top:6px"></div>
+    </div>
     <button class="again" id="againBtn" hidden><span class="big">🔁</span><span><b id="againTitle">Practise again</b><span id="againSub"></span></span></button>
     <h2>Pick a subject</h2>
     <div class="grid" id="subjects"></div>
@@ -224,7 +228,7 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:6px 0 -6px;text-tran
   </main>
 </section>
 
-<script src="teacher-data.js?v=13"></script>
-<script src="teacher.js?v=13"></script>
+<script src="teacher-data.js?v=14"></script>
+<script src="teacher.js?v=14"></script>
 </body>
 </html>

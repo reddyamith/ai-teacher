@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v13';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v14';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -203,10 +203,15 @@
   let SP = null, justLinked = false, onBusy = null;
   const spState = { open: true, opens: '', down: false, badKey: false, fails: 0 };
   try { SP = JSON.parse(localStorage.getItem(SPEECH_STORE) || 'null'); } catch (e) {}
+  function readLink(text) {
+    const u = /[#&]speech=([^&\s]+)/.exec(text), k = /[#&]key=([^&\s]+)/.exec(text);
+    if (!u || !k) return false;
+    try { const url = decodeURIComponent(u[1]).replace(/\/+$/, ''); if (/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(url)) { SP = { url, key: decodeURIComponent(k[1]) }; localStorage.setItem(SPEECH_STORE, JSON.stringify(SP)); return true; } } catch (e) {}
+    return false;
+  }
   (function readSetUpLink() {
-    const u = /[#&]speech=([^&]+)/.exec(location.hash), k = /[#&]key=([^&]+)/.exec(location.hash);
-    if (!u || !k) return;
-    try { const url = decodeURIComponent(u[1]).replace(/\/+$/, ''); if (/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(url)) { SP = { url, key: decodeURIComponent(k[1]) }; localStorage.setItem(SPEECH_STORE, JSON.stringify(SP)); justLinked = true; } } catch (e) {}
+    if (!/[#&]speech=/.test(location.hash)) return;
+    if (readLink(location.hash)) justLinked = true;
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} // take the key out of the address bar
   })();
   const helperAway = () => !spState.open || spState.down || spState.badKey;
@@ -317,13 +322,15 @@
   }
   let onDictState = null;
   setTimeout(refreshMicNote, 4000);
+  $('linkGo').addEventListener('click', () => { if (readLink($('linkIn').value)) location.reload(); else $('linkMsg').textContent = 'That is not the set-up link. Copy the whole link and paste it again.'; });
   function refreshMicNote() {
     const n = $('micNote');
+    $('linkBox').hidden = !(isIOS && !SP && !DB.helper && !(window.claude && window.claude.use));
     if (isServer && !micDenied && !DB.helper && helperAway()) { n.hidden = false;
       n.textContent = !spState.open ? restingText() + ' Until then a grown-up can listen and tap the buttons in the lesson.'
         : spState.badKey ? 'The listening helper did not accept this device. Open the set-up link again. Until then a grown-up can listen and tap the buttons.'
         : 'The listening helper cannot be reached right now. A grown-up can listen and tap the buttons in the lesson.'; return; }
-    if (isIOS && isNative && !SP && !DB.helper) { n.hidden = false; n.textContent = 'The listening helper is not set up on this device yet. Open the set-up link once in this browser. Until then a grown-up can listen and tap the buttons.'; return; }
+    if (isIOS && isNative && !SP && !DB.helper) { n.hidden = false; n.textContent = 'The listening helper is not set up on this device yet. Paste the set-up link in the box below and tap Connect (the app on the home screen needs this once, even if Safari already has it). Until then a grown-up can listen and tap the buttons.'; return; }
     if (isServer && justLinked) { n.hidden = false; n.textContent = 'The listening helper is connected on this device.'; return; }
     if (dict && !micDenied) { n.hidden = true; return; }
     n.hidden = false;
