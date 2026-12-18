@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v12';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v13';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -107,7 +107,7 @@
         u.rate = rate; u.onstart = () => { began = true; diag('voice'); }; u.onend = done; u.onerror = e => { if (!finished) diag('voice error ' + (e && e.error || '')); done(); };
         timer = setTimeout(() => { diag(began ? 'voice slow' : 'voice silent'); done(); }, 2500 + text.length * 190);
         // a voice that has not started after 2 seconds is blocked (phones block speech that does not follow a tap): move on
-        setTimeout(() => { if (!began && !finished) { diag('voice blocked'); try { synth.cancel(); } catch (e) {} done(); } }, 4000);
+        setTimeout(() => { if (!began && !finished) { diag('voice blocked'); dict && dict.voiceLost && dict.voiceLost(); try { synth.cancel(); } catch (e) {} done(); } }, 4000);
         try { synth.resume && synth.resume(); synth.speak(u); } catch (e) { done(); }
       } else if (ttsCap) {
         ttsCap.speak(text, { language: lang === 'te' ? 'te' : 'en', rate: Math.max(0.7, rate + 0.1) }).then(resolve, resolve);
@@ -141,7 +141,7 @@
     navigator.mediaDevices.getUserMedia({ audio: true }).then(st => { holding = false; if (!L.active) { st.getTracks().forEach(t => t.stop()); return; } held = st; diag('hold'); },
       e => { holding = false; diag('hold ' + (e && e.name || 'failed')); });
   }
-  function releaseMic() { if (held) { try { held.getTracks().forEach(t => t.stop()); } catch (e) {} held = null; diag('release'); } }
+  function releaseMic() { if (dict && dict.release) dict.release(); if (held) { try { held.getTracks().forEach(t => t.stop()); } catch (e) {} held = null; diag('release'); } }
   function useMic(d) {
     if (!d || dict) return; dict = d;
     d.onPartial(({ text }) => { partial = text || ''; onWords && onWords(false); });
@@ -235,11 +235,15 @@
     try { framed = window.top !== window.self; } catch (e) {}
     if (!SP || !AC || framed || !window.fetch || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
     isServer = true;
-    const cb = {}; let ctx = null, stream = null, nodes = [], session = 0, on = false;
+    const cb = {}; let ctx = null, stream = null, nodes = [], session = 0, on = false, perTurn = false;
     const state = (st, reason) => { on = st === 'listening'; cb.s && cb.s({ state: st, reason }); };
+    // The microphone is opened once and kept for the whole lesson, so the tablet does not show its
+    // "Microphone access allowed" banner before every answer. Between answers only the recording is switched off.
+    function release() { if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} stream = null; micOffAt = Date.now(); diag('release'); } }
+    const live = () => !!stream && stream.getAudioTracks().some(t => t.readyState === 'live' && !t.muted);
     function closeInput() {
       nodes.forEach(n => { try { n.onaudioprocess = null; n.disconnect(); } catch (e) {} }); nodes = [];
-      if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} stream = null; micOffAt = Date.now(); }
+      if (perTurn) release();
     }
     // listen until the child has spoken and then gone quiet, keeping only that part
     function capture(my) {
@@ -290,12 +294,17 @@
         const my = ++session; closeInput();
         // the sound engine must be switched on inside a tap the first time
         try { ctx = ctx || new AC(); if (ctx.state !== 'running') ctx.resume(); } catch (e) { diag('mic failed'); return Promise.reject({ code: 'failed' }); }
+        if (live()) { capture(my); diag('helper mic on'); state('listening'); return Promise.resolve(); }
+        release();
         return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(st => {
           if (my !== session) { st.getTracks().forEach(t => t.stop()); throw { code: 'ended' }; }
           stream = st; capture(my); diag('helper mic on'); state('listening');
         }, e => { const name = e && e.name || 'failed'; diag('mic ' + name); lastMicError = name; throw { code: name === 'NotAllowedError' || name === 'SecurityError' ? 'not_granted' : 'failed' }; });
       },
-      stop() { session++; const was = on || !!stream; closeInput(); if (was) { diag('mic off'); state('idle', 'stopped'); } return new Promise(r => setTimeout(r, was ? 100 : 0)); }
+      release() { session++; closeInput(); release(); if (on) state('idle', 'stopped'); },
+      // the teacher's voice did not come out while the microphone was kept: go back to opening it for each answer
+      voiceLost() { if (stream && !perTurn) { perTurn = true; diag('per turn'); if (!on) release(); } },
+      stop() { session++; const was = on; closeInput(); if (was) { diag('mic off'); state('idle', 'stopped'); } return new Promise(r => setTimeout(r, was ? 100 : 0)); }
     };
   }
   // iPhone and iPad use the helper when this device has been set up for it; everything else keeps the browser's own free recognition
