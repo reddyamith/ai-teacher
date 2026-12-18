@@ -238,7 +238,11 @@ def preflight(path: str, request: Request):
 @app.get("/status")
 def get_status(request: Request):
     f = FILES.load()
-    return reply(request, f, status(f))
+    st = status(f)
+    # The page asks for the status when a lesson starts: get the model ready so the first answer is not slow.
+    if st["open"] and _model is None and request.headers.get("origin"):
+        threading.Thread(target=get_model, daemon=True).start()
+    return reply(request, f, st)
 
 
 @app.post("/transcribe")
