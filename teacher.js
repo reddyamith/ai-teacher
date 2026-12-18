@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v11';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v12';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -292,7 +292,7 @@
         try { ctx = ctx || new AC(); if (ctx.state !== 'running') ctx.resume(); } catch (e) { diag('mic failed'); return Promise.reject({ code: 'failed' }); }
         return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(st => {
           if (my !== session) { st.getTracks().forEach(t => t.stop()); throw { code: 'ended' }; }
-          stream = st; capture(my); diag('mic on'); state('listening');
+          stream = st; capture(my); diag('helper mic on'); state('listening');
         }, e => { const name = e && e.name || 'failed'; diag('mic ' + name); lastMicError = name; throw { code: name === 'NotAllowedError' || name === 'SecurityError' ? 'not_granted' : 'failed' }; });
       },
       stop() { session++; const was = on || !!stream; closeInput(); if (was) { diag('mic off'); state('idle', 'stopped'); } return new Promise(r => setTimeout(r, was ? 100 : 0)); }
@@ -314,6 +314,7 @@
       n.textContent = !spState.open ? restingText() + ' Until then a grown-up can listen and tap the buttons in the lesson.'
         : spState.badKey ? 'The listening helper did not accept this device. Open the set-up link again. Until then a grown-up can listen and tap the buttons.'
         : 'The listening helper cannot be reached right now. A grown-up can listen and tap the buttons in the lesson.'; return; }
+    if (isIOS && isNative && !SP && !DB.helper) { n.hidden = false; n.textContent = 'The listening helper is not set up on this device yet. Open the set-up link once in this browser. Until then a grown-up can listen and tap the buttons.'; return; }
     if (isServer && justLinked) { n.hidden = false; n.textContent = 'The listening helper is connected on this device.'; return; }
     if (dict && !micDenied) { n.hidden = true; return; }
     n.hidden = false;
