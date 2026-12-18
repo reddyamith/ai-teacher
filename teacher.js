@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v5';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v6';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -85,7 +85,7 @@
 
   /* ---------- 3. voice ---------- */
   const synth = window.speechSynthesis || null;
-  let voices = [], ttsCap = null, speakToken = 0;
+  let voices = [], ttsCap = null, speakToken = 0, micOffAt = 0;
   const loadVoices = () => { try { voices = synth ? synth.getVoices() : []; } catch (e) { voices = []; } };
   if (synth) { loadVoices(); try { synth.addEventListener('voiceschanged', loadVoices); } catch (e) {} }
   function voiceFor(lang) {
@@ -104,10 +104,10 @@
         let finished = false; const done = () => { if (!finished) { finished = true; clearTimeout(timer); resolve(); } };
         const u = new SpeechSynthesisUtterance(text); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-IN';
         let began = false, timer = 0;
-        u.rate = rate; u.onstart = () => { began = true; }; u.onend = done; u.onerror = e => { diag('voice error ' + (e && e.error || '')); done(); };
+        u.rate = rate; u.onstart = () => { began = true; diag('voice'); }; u.onend = done; u.onerror = e => { if (!finished) diag('voice error ' + (e && e.error || '')); done(); };
         timer = setTimeout(() => { diag(began ? 'voice slow' : 'voice silent'); done(); }, 2500 + text.length * 190);
         // a voice that has not started after 2 seconds is blocked (phones block speech that does not follow a tap): move on
-        setTimeout(() => { if (!began && !finished) { diag('voice blocked'); try { synth.cancel(); } catch (e) {} done(); } }, 2000);
+        setTimeout(() => { if (!began && !finished) { diag('voice blocked'); try { synth.cancel(); } catch (e) {} done(); } }, 4000);
         try { synth.resume && synth.resume(); synth.speak(u); } catch (e) { done(); }
       } else if (ttsCap) {
         ttsCap.speak(text, { language: lang === 'te' ? 'te' : 'en', rate: Math.max(0.7, rate + 0.1) }).then(resolve, resolve);
@@ -117,6 +117,8 @@
   // parts: [{t, l:'en'|'te', slow}] ; resolves false if another speech took over
   async function speak(parts) {
     const my = ++speakToken; try { synth && synth.cancel(); ttsCap && ttsCap.stop && ttsCap.stop(); } catch (e) {}
+    // after the phone's mic closes it needs a moment to switch back to the speaker, or the voice is lost
+    const rest = micOffAt + 800 - Date.now(); if (rest > 0) { await new Promise(r => setTimeout(r, rest)); if (my !== speakToken) return false; }
     for (const p of parts) { if (!p || !p.t) continue; await speakOne(p.t, p.l || 'en', p.slow); lastVoiceEnd = Date.now(); if (my !== speakToken) return false; }
     return my === speakToken;
   }
@@ -204,7 +206,7 @@
     let p; try { p = dict.start(); } catch (e) { return Promise.resolve(false); }
     return Promise.resolve(p).then(() => { tapFails = 0; return true; }, err => { if ((err && err.code === 'not_granted') || (fromTap && ++tapFails >= 2)) { micDenied = true; refreshMicNote(); } return false; });
   }
-  async function stopMic(force) { onDictState = null; if (continuous && !force) return; if (dict && (force || isNative || dictState === 'listening')) { try { await Promise.race([dict.stop(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} } }
+  async function stopMic(force) { onDictState = null; if (continuous && !force) return; if (isNative && dictState === 'listening') micOffAt = Date.now() + 1; if (dict && (force || isNative || dictState === 'listening')) { try { await Promise.race([dict.stop(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} } }
 
   /* ---------- 5. checking ---------- */
   const STOP = new Set(['a', 'an', 'the', 'is', 'are', 'am', 'for', 'i', 'my', 'with', 'and', 'to', 'of', 'in', 'on', 'it', 'has', 'say', 'you', 'oh', 'okay', 'ok']);
@@ -321,7 +323,6 @@
     const wasOn = dictState === 'listening';
     await stopMic(); if (run !== L.run) return;
     setState('talk');
-    if (wasOn && isNative) { await new Promise(r => setTimeout(r, 350)); if (run !== L.run) return; }
     const ok = await speak(teachParts(it, att)); if (!ok || run !== L.run) return;
     listen(run);
   }
