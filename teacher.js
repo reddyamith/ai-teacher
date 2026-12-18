@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v8';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v9';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -131,10 +131,12 @@
   let onWords = null, finals = '', partial = '';
   const micReady = () => !!dict && !micDenied && !DB.helper;
   let isNative = false, lastMicError = '', lastVoiceEnd = 0, held = null, holding = false;
+  // iPhone and iPad need the one-open-session way of listening; Android and computers work best with a fresh session per turn
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   // iPhones go deaf when the page keeps switching between "speaker only" and "microphone" modes.
   // Holding one quiet microphone stream open for the lesson keeps the phone in one mode.
   function holdMic() {
-    if (!isNative || held || holding || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    if (!isNative || !isIOS || held || holding || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
     holding = true;
     navigator.mediaDevices.getUserMedia({ audio: true }).then(st => { holding = false; if (!L.active) { st.getTracks().forEach(t => t.stop()); return; } held = st; diag('hold'); },
       e => { holding = false; diag('hold ' + (e && e.name || 'failed')); });
@@ -167,7 +169,7 @@
           if (on) return resolve();
           if (r) { const old = r; old.onresult = old.onerror = old.onstart = old.onend = null; try { old.abort(); } catch (e) {} }
           let settled = false; const mine = r = new SR(); base = 0; words = [];
-          r.lang = 'en-IN'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+          r.lang = 'en-IN'; r.interimResults = true; r.continuous = isIOS; r.maxAlternatives = 1;
           let audio = false;
           const heardSound = () => { if (!audio) { audio = true; everAudio = true; diag('audio'); } };
           r.onaudiostart = heardSound; r.onsoundstart = heardSound; r.onspeechstart = () => { heardSound(); diag('speech'); };
@@ -413,7 +415,7 @@
     Object.assign(L, { active: true, queue: items.slice(), i: 0, tries: 0, results: [], title, topic, redo: new Set(), nudges: 0, wantContinuous: false });
     $('lessonTitle').textContent = title; show('lesson'); L.syncHelper(); drawItem(); warmSample();
     // the first microphone start must come straight from the tap, before any speaking
-    primeVoice(); if (micReady()) holdMic(); if (isNative) continuous = true;
+    primeVoice(); if (micReady()) holdMic(); if (isNative && isIOS) continuous = true;
     if (micReady() && !isNative && dictState !== 'listening') { try { dict.start().then(() => stopMic(true).then(() => teach()), err => { if (err && err.code === 'not_granted') { micDenied = true; refreshMicNote(); } teach(); }); } catch (e) { teach(); } }
     else teach();
   }
@@ -434,7 +436,7 @@
 
   $('mic').addEventListener('click', () => {
     if (!L.active) return;
-    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; onWords = null; clearTimers(); primeVoice(); holdMic(); (isNative ? stopMic(true) : Promise.resolve()).then(() => startMic(true)).then(ok => { if (run !== L.run) return; if (ok) { if (L.wantContinuous || isNative) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
+    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; onWords = null; clearTimers(); primeVoice(); holdMic(); (isNative ? stopMic(true) : Promise.resolve()).then(() => startMic(true)).then(ok => { if (run !== L.run) return; if (ok) { if (L.wantContinuous || (isNative && isIOS)) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
     else if (L.phase === 'helper') { hush(); teach(); }
   });
   $('sayAgain').addEventListener('click', () => { if (L.active) { L.run++; hush(); primeVoice(); teach(); } });
