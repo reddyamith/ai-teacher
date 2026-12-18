@@ -3,9 +3,9 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v4';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v5';
   const diagLog = [];
-  function diag(m) { diagLog.push(m); if (diagLog.length > 4) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
+  function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
   /* ---------- 1. content ---------- */
   const NUM = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
@@ -133,6 +133,8 @@
     if (!d || dict) return; dict = d;
     d.onPartial(({ text }) => { partial = text || ''; onWords && onWords(false); });
     d.onFinal(({ text }) => { finals = (finals + ' ' + (text || '')).trim(); partial = ''; onWords && onWords(true); });
+    // the phone's recogniser hands over everything heard so far each time
+    d.onWhole && d.onWhole(({ text, final }) => { finals = final ? text : ''; partial = final ? '' : text; onWords && onWords(final); });
     d.onState(({ state }) => { dictState = state; onDictState && onDictState(state); });
     refreshMicNote(); L.active && L.syncHelper();
   }
@@ -146,28 +148,30 @@
     isNative = true;
     const state = (st, reason) => { on = st === 'listening'; cb.s && cb.s({ state: st, reason }); };
     return {
-      onPartial(f) { cb.p = f; }, onFinal(f) { cb.f = f; }, onState(f) { cb.s = f; },
+      onPartial(f) { cb.p = f; }, onFinal(f) { cb.f = f; }, onWhole(f) { cb.w = f; }, onState(f) { cb.s = f; },
       start() {
         return new Promise((resolve, reject) => {
           if (on) return resolve();
           if (r) { const old = r; old.onresult = old.onerror = old.onstart = old.onend = null; try { old.abort(); } catch (e) {} }
           let settled = false; const mine = r = new SR();
-          r.lang = 'en-IN'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+          r.lang = 'en-IN'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
           let audio = false;
-          const heardSound = () => { if (!audio) { audio = true; everAudio = true; diag('sound'); } };
-          r.onaudiostart = heardSound; r.onsoundstart = heardSound; r.onspeechstart = heardSound;
+          const heardSound = () => { if (!audio) { audio = true; everAudio = true; diag('audio'); } };
+          r.onaudiostart = heardSound; r.onsoundstart = heardSound; r.onspeechstart = () => { heardSound(); diag('speech'); };
+          r.onnomatch = () => diag('no match');
           r.onstart = () => { settled = true; diag('mic on'); state('listening'); resolve();
             // the phone sometimes says the mic is on while no sound reaches it: switch it off so it is started afresh
             if (everAudio) setTimeout(() => { if (mine === r && on && !audio) { diag('mic deaf'); r = null; mine.onresult = mine.onerror = mine.onend = null; try { mine.abort(); } catch (e) {} lastOff = Date.now(); state('idle', 'deaf'); } }, 2500); };
-          r.onresult = ev => { if (mine !== r) return; audio = true; let fin = '', inter = '';
-            for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) fin += ' ' + t; else inter += ' ' + t; }
-            if (fin.trim()) cb.f && cb.f({ text: fin.trim() }); else if (inter.trim()) cb.p && cb.p({ text: inter.trim() }); };
+          r.onresult = ev => { if (mine !== r) return; audio = true; let all = '', lastFinal = false;
+            for (let i = 0; i < ev.results.length; i++) { const res = ev.results[i]; if (res && res[0]) { all += ' ' + res[0].transcript; lastFinal = !!res.isFinal; } }
+            all = all.trim(); diag('got "' + all.slice(0, 18) + '"' + (lastFinal ? '.' : ''));
+            if (all) cb.w && cb.w({ text: all, final: lastFinal }); };
           r.onerror = ev => { diag('mic ' + ev.error); lastMicError = ev.error; const denied = ev.error === 'not-allowed' || ev.error === 'service-not-allowed';
             if (!settled) { settled = true; reject({ code: denied ? (navigator.userActivation && !navigator.userActivation.isActive ? 'dismissed' : 'not_granted') : ev.error }); } };
           r.onend = () => { if (mine !== r) return; lastOff = Date.now(); diag('mic off'); if (!settled) { settled = true; reject({ code: 'ended' }); } state('idle', 'stopped'); };
           const go = () => { if (mine !== r) return; try { mine.start(); } catch (e) { if (!settled) { settled = true; diag('mic failed'); reject({ code: 'failed' }); } } };
           // give the phone a moment after the last mic session or the teacher's voice before opening the mic again
-          const wait = Math.max(0, 450 - (Date.now() - Math.max(lastOff, lastVoiceEnd))); wait ? setTimeout(go, wait) : go();
+          const wait = Math.max(0, 200 - (Date.now() - Math.max(lastOff, lastVoiceEnd))); wait ? setTimeout(go, wait) : go();
           setTimeout(() => { if (!settled) { settled = true; lastOff = Date.now(); diag('mic no start'); if (mine === r) { r = null; try { mine.abort(); } catch (e) {} } reject({ code: 'timeout' }); } }, 4000);
         });
       },
@@ -417,7 +421,7 @@
 
   $('mic').addEventListener('click', () => {
     if (!L.active) return;
-    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; startMic(true).then(ok => { if (run !== L.run) return; if (ok) { if (L.wantContinuous) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
+    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; onWords = null; clearTimers(); primeVoice(); (isNative ? stopMic(true) : Promise.resolve()).then(() => startMic(true)).then(ok => { if (run !== L.run) return; if (ok) { if (L.wantContinuous) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
     else if (L.phase === 'helper') { hush(); teach(); }
   });
   $('sayAgain').addEventListener('click', () => { if (L.active) { L.run++; hush(); primeVoice(); teach(); } });
@@ -512,6 +516,7 @@
   // leaving the page (another app or tab) switches the microphone and voice off; a tap on the mic carries on
   document.addEventListener('visibilitychange', () => { if (document.hidden && L.active) { L.run++; hush(); clearTimers(); onWords = null; stopMic(true); continuous = false; setState('tap'); } });
   window.addEventListener('pagehide', () => { hush(); stopMic(true); });
+  $('ver').textContent = BUILD;
   setLang(DB.lang); show('home');
   window.__teacher = { isRight, normTokens, numbersIn, SUBJECTS, ALL, L, DB: () => DB };
 })();
