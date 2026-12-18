@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v7';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v8';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -155,16 +155,18 @@
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let framed = true;
     try { framed = window.top !== window.self; } catch (e) {}
     if (!SR || framed) return null;
-    const cb = {}; let r = null, on = false, everAudio = false, lastOff = 0;
+    const cb = {}; let r = null, on = false, everAudio = false, lastOff = 0, base = 0, words = [];
     isNative = true;
     const state = (st, reason) => { on = st === 'listening'; cb.s && cb.s({ state: st, reason }); };
     return {
+      // everything heard up to now belongs to the teacher or an earlier turn
+      mark() { base = words.length; },
       onPartial(f) { cb.p = f; }, onFinal(f) { cb.f = f; }, onWhole(f) { cb.w = f; }, onState(f) { cb.s = f; },
       start() {
         return new Promise((resolve, reject) => {
           if (on) return resolve();
           if (r) { const old = r; old.onresult = old.onerror = old.onstart = old.onend = null; try { old.abort(); } catch (e) {} }
-          let settled = false; const mine = r = new SR();
+          let settled = false; const mine = r = new SR(); base = 0; words = [];
           r.lang = 'en-IN'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
           let audio = false;
           const heardSound = () => { if (!audio) { audio = true; everAudio = true; diag('audio'); } };
@@ -175,8 +177,9 @@
             if (everAudio) setTimeout(() => { if (mine === r && on && !audio) { diag('mic deaf'); r = null; mine.onresult = mine.onerror = mine.onend = null; try { mine.abort(); } catch (e) {} lastOff = Date.now(); state('idle', 'deaf'); } }, 2500); };
           r.onresult = ev => { if (mine !== r) return; audio = true; let all = '', lastFinal = false;
             for (let i = 0; i < ev.results.length; i++) { const res = ev.results[i]; if (res && res[0]) { all += ' ' + res[0].transcript; lastFinal = !!res.isFinal; } }
-            all = all.trim(); diag('got "' + all.slice(0, 18) + '"' + (lastFinal ? '.' : ''));
-            if (all) cb.w && cb.w({ text: all, final: lastFinal }); };
+            words = all.trim().split(/\s+/).filter(Boolean); if (words.length < base) base = 0;
+            const fresh = words.slice(base).join(' '); diag('got "' + fresh.slice(-18) + '"' + (lastFinal ? '.' : ''));
+            if (fresh) cb.w && cb.w({ text: fresh, final: lastFinal }); };
           r.onerror = ev => { diag('mic ' + ev.error); lastMicError = ev.error; const denied = ev.error === 'not-allowed' || ev.error === 'service-not-allowed';
             if (!settled) { settled = true; reject({ code: denied ? (navigator.userActivation && !navigator.userActivation.isActive ? 'dismissed' : 'not_granted') : ev.error }); } };
           r.onend = () => { if (mine !== r) return; lastOff = Date.now(); diag('mic off'); if (!settled) { settled = true; reject({ code: 'ended' }); } state('idle', 'stopped'); };
@@ -186,7 +189,7 @@
           setTimeout(() => { if (!settled) { settled = true; lastOff = Date.now(); diag('mic no start'); if (mine === r) { r = null; try { mine.abort(); } catch (e) {} } reject({ code: 'timeout' }); } }, 4000);
         });
       },
-      stop() { return new Promise(res => { if (!r) return res(); const old = r; r = null; old.onresult = old.onerror = old.onstart = null; old.onend = () => res(); try { old.abort(); } catch (e) { try { old.stop(); } catch (e2) {} } lastOff = Date.now(); diag('mic off'); state('idle', 'stopped'); setTimeout(res, 600); }); }
+      stop() { return new Promise(res => { if (!r) return res(); const old = r; r = null; old.onresult = old.onerror = old.onstart = null; old.onend = () => res(); try { old.stop(); } catch (e) { try { old.abort(); } catch (e2) {} } lastOff = Date.now(); diag('mic off'); state('idle', 'stopped'); setTimeout(res, 900); }); }
     };
   }
   if (!(window.claude && window.claude.use)) setTimeout(() => useMic(nativeMic()), 0);
@@ -211,7 +214,7 @@
   function startMic(fromTap) {
     finals = ''; partial = '';
     if (!micReady()) return Promise.resolve(false);
-    if (dictState === 'listening') return new Promise(r => setTimeout(() => { finals = ''; partial = ''; r(true); }, continuous ? 700 : 0));
+    if (dictState === 'listening') return new Promise(r => setTimeout(() => { dict.mark && dict.mark(); finals = ''; partial = ''; r(true); }, continuous ? 700 : 0));
     let p; try { p = dict.start(); } catch (e) { return Promise.resolve(false); }
     return Promise.resolve(p).then(() => { tapFails = 0; return true; }, err => { if ((err && err.code === 'not_granted') || (fromTap && ++tapFails >= 2)) { micDenied = true; refreshMicNote(); } return false; });
   }
@@ -410,7 +413,7 @@
     Object.assign(L, { active: true, queue: items.slice(), i: 0, tries: 0, results: [], title, topic, redo: new Set(), nudges: 0, wantContinuous: false });
     $('lessonTitle').textContent = title; show('lesson'); L.syncHelper(); drawItem(); warmSample();
     // the first microphone start must come straight from the tap, before any speaking
-    primeVoice(); if (micReady()) holdMic();
+    primeVoice(); if (micReady()) holdMic(); if (isNative) continuous = true;
     if (micReady() && !isNative && dictState !== 'listening') { try { dict.start().then(() => stopMic(true).then(() => teach()), err => { if (err && err.code === 'not_granted') { micDenied = true; refreshMicNote(); } teach(); }); } catch (e) { teach(); } }
     else teach();
   }
@@ -431,7 +434,7 @@
 
   $('mic').addEventListener('click', () => {
     if (!L.active) return;
-    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; onWords = null; clearTimers(); primeVoice(); holdMic(); (isNative ? stopMic(true) : Promise.resolve()).then(() => startMic(true)).then(ok => { if (run !== L.run) return; if (ok) { if (L.wantContinuous) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
+    if (L.phase === 'tap' || L.phase === 'listen') { const run = L.run; onWords = null; clearTimers(); primeVoice(); holdMic(); (isNative ? stopMic(true) : Promise.resolve()).then(() => startMic(true)).then(ok => { if (run !== L.run) return; if (ok) { if (L.wantContinuous || isNative) continuous = true; L.nudges = 0; hearing(run); } else if (micDenied) { setState('helper'); L.syncHelper(); } else setState('tap'); }); }
     else if (L.phase === 'helper') { hush(); teach(); }
   });
   $('sayAgain').addEventListener('click', () => { if (L.active) { L.run++; hush(); primeVoice(); teach(); } });
