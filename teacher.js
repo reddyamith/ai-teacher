@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v14';
+  const MAX_TRIES = 3, LESSON_SIZE = 8, BUILD = 'v15';
   const diagLog = [];
   function diag(m) { diagLog.push(m); if (diagLog.length > 9) diagLog.shift(); const el = $('diag'); if (el) el.textContent = BUILD + ' · ' + diagLog.join(' › '); }
 
@@ -53,7 +53,45 @@
         return { kind: 'word', pic: i.e, target, speak: target, explain, te: i.te || '' };
       }) })) };
   }
+  /* Telugu words (teacher-telugu.js, the same lists as the My Learning Telugu section).
+     The teacher says the Telugu word in a Telugu voice and the child says it back in Telugu. */
+  const TE_V = { 'అ': 'a', 'ఆ': 'aa', 'ఇ': 'i', 'ఈ': 'ee', 'ఉ': 'u', 'ఊ': 'oo', 'ఋ': 'ru', 'ఎ': 'e', 'ఏ': 'e', 'ఐ': 'ai', 'ఒ': 'o', 'ఓ': 'o', 'ఔ': 'au' };
+  const TE_M = { 'ా': 'aa', 'ి': 'i', 'ీ': 'ee', 'ు': 'u', 'ూ': 'oo', 'ృ': 'ru', 'ె': 'e', 'ే': 'e', 'ై': 'ai', 'ొ': 'o', 'ో': 'o', 'ౌ': 'au' };
+  const TE_C = { 'క': 'k', 'ఖ': 'kh', 'గ': 'g', 'ఘ': 'gh', 'ఙ': 'n', 'చ': 'ch', 'ఛ': 'chh', 'జ': 'j', 'ఝ': 'jh', 'ఞ': 'n', 'ట': 't', 'ఠ': 'th', 'డ': 'd', 'ఢ': 'dh', 'ణ': 'n',
+    'త': 't', 'థ': 'th', 'ద': 'd', 'ధ': 'dh', 'న': 'n', 'ప': 'p', 'ఫ': 'f', 'బ': 'b', 'భ': 'bh', 'మ': 'm', 'య': 'y', 'ర': 'r', 'ఱ': 'r', 'ల': 'l', 'ళ': 'l', 'వ': 'v', 'శ': 'sh', 'ష': 'sh', 'స': 's', 'హ': 'h' };
+  // Telugu spelling → how to say it in English letters (నాన్న → naanna)
+  function teLatin(s) {
+    s = String(s || '').replace(/\u200C|\u200D/g, '').replace(/జ్ఞ/g, 'గ్న');
+    let out = '';
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i], nx = s[i + 1];
+      if (TE_C[ch]) { out += TE_C[ch]; if (nx === '్') i++; else if (TE_M[nx]) { out += TE_M[nx]; i++; } else out += 'a'; }
+      else if (TE_V[ch]) out += TE_V[ch];
+      else if (ch === 'ం') out += (!nx || !TE_C[nx] || /[పఫబభమహసశషవయరల]/.test(nx)) ? 'm' : 'n';
+      else if (ch === 'ః') out += 'h';
+      else if (TE_M[ch]) out += TE_M[ch];
+      else out += ch;
+    }
+    return out;
+  }
+  // Telugu spelling → the same sounds in Hindi letters, for devices with a Hindi voice but no Telugu voice
+  function teDeva(s) {
+    const FIX = { 0x0C0E: 0x090F, 0x0C12: 0x0913, 0x0C46: 0x0947, 0x0C4A: 0x094B, 0x0C31: 0x0930 };
+    return String(s || '').replace(/\u200C|\u200D/g, '').replace(/[\u0C00-\u0C7F]+/g, w => {
+      let d = ''; for (const ch of w) { const c = ch.codePointAt(0); d += String.fromCodePoint(FIX[c] || (c - 0x0C00 + 0x0900)); }
+      const last = w.codePointAt(w.length - 1); if (last >= 0x0C15 && last <= 0x0C39) d += '\u093E';
+      return d;
+    });
+  }
+  function teluguSubject() {
+    const src = typeof TELUGU !== 'undefined' && TELUGU && TELUGU.topics ? TELUGU : null; if (!src) return null;
+    const topics = src.topics.filter(t => !t.letters).map(t => ({ id: t.id, title: t.title, emoji: t.emoji,
+      items: t.items.filter(a => a && a[1]).map(a => { const lat = teLatin(a[1]).replace(/[?!.]/g, '').trim(), en = clean(a[2]);
+        return { kind: 'tel', pic: a[0] || '', target: a[1], speak: a[1].replace(/[?!.]/g, ''), lat, en, te: '', hint: lat, label: a[1] + ' (' + lat + ') · ' + en }; }) }));
+    return { id: 'telugu', name: 'Telugu', emoji: '🪔', topics };
+  }
   const SUBJECTS = [mathsSubject()].concat((window.SUBJECTS || []).map(buildSubject));
+  { const tel = teluguSubject(); if (tel) { const at = SUBJECTS.findIndex(s => s.id === 'english'); SUBJECTS.splice(at < 0 ? SUBJECTS.length : at + 1, 0, tel); } }
   SUBJECTS.forEach(s => s.topics.forEach(t => t.items.forEach(it => { it.key = s.id + '/' + t.id + '/' + it.target.toLowerCase(); it.subj = s; it.topic = t; })));
   const ALL = new Map(); SUBJECTS.forEach(s => s.topics.forEach(t => t.items.forEach(it => ALL.set(it.key, it))));
 
@@ -91,20 +129,31 @@
   function voiceFor(lang) {
     if (!voices.length) loadVoices();
     const L = v => (v.lang || '').toLowerCase().replace('_', '-');
-    if (lang === 'te') return voices.find(v => L(v).startsWith('te')) || null;
+    if (lang === 'te' || lang === 'hi') { // the best Telugu (or Hindi) voice on this device
+      const sc = v => { const l = L(v), n = (v.name || '').toLowerCase(); if (!l.startsWith(lang)) return -1;
+        return (l === lang + '-in' ? 100 : 60) + (/natural|neural|online|premium|enhanced|wavenet|google|network/.test(n) ? 25 : 0) - (/compact|espeak|eloquence/.test(n) ? 30 : 0) + (v.localService ? 3 : 0); };
+      return voices.filter(v => sc(v) >= 0).sort((a, b) => sc(b) - sc(a))[0] || null;
+    }
     const score = v => { const l = L(v), n = (v.name || '').toLowerCase(); if (!l.startsWith('en')) return -1;
       return (l === 'en-in' ? 40 : l === 'en-gb' ? 20 : l === 'en-us' ? 15 : 5) + (/natural|neural|google|siri|premium|enhanced/.test(n) ? 8 : 0) + (/female|heera|veena|neerja|swara|samantha/.test(n) ? 4 : 0); };
     return voices.filter(v => score(v) >= 0).sort((a, b) => score(b) - score(a))[0] || null;
   }
   function speakOne(text, lang, slow) {
     return new Promise(resolve => {
-      const rate = Math.max(0.5, DB.rate - (slow ? 0.12 : 0));
-      const v = voiceFor(lang);
-      if (synth && (v || lang !== 'te')) {
+      const rate = Math.max(0.45, DB.rate - (slow === 2 ? 0.25 : slow ? 0.12 : 0));
+      let v = voiceFor(lang), say = text, how = '', raw = false;
+      // Telugu: a Telugu voice if the device has one; if not, a Hindi voice reads the same sounds; last, the English voice reads it in English letters
+      if (lang === 'te' && synth && !ttsCap) {
+        if (v) how = ' te';
+        else if (!voices.length) { raw = true; how = ' te?'; }
+        else if ((v = voiceFor('hi'))) { say = teDeva(text); how = ' hi'; }
+        else { v = voiceFor('en'); say = teLatin(text); how = ' en'; }
+      }
+      if (synth && (v || raw || lang !== 'te')) {
         let finished = false; const done = () => { if (!finished) { finished = true; clearTimeout(timer); resolve(); } };
-        const u = new SpeechSynthesisUtterance(text); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-IN';
+        const u = new SpeechSynthesisUtterance(say); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = raw ? 'te-IN' : 'en-IN';
         let began = false, timer = 0;
-        u.rate = rate; u.onstart = () => { began = true; diag('voice'); }; u.onend = done; u.onerror = e => { if (!finished) diag('voice error ' + (e && e.error || '')); done(); };
+        u.rate = rate; u.onstart = () => { began = true; diag('voice' + how); }; u.onend = done; u.onerror = e => { if (!finished) diag('voice error ' + (e && e.error || '')); done(); };
         timer = setTimeout(() => { diag(began ? 'voice slow' : 'voice silent'); done(); }, 2500 + text.length * 190);
         // a voice that has not started after 2 seconds is blocked (phones block speech that does not follow a tap): move on
         setTimeout(() => { if (!began && !finished) { diag('voice blocked'); dict && dict.voiceLost && dict.voiceLost(); try { synth.cancel(); } catch (e) {} done(); } }, 4000);
@@ -127,7 +176,7 @@
   const hush = () => { speakToken++; try { synth && synth.cancel(); ttsCap && ttsCap.stop && ttsCap.stop(); } catch (e) {} };
 
   /* ---------- 4. listening ---------- */
-  let dict = null, dictState = 'idle', sampleFn = null, sampleOK = false, micDenied = false;
+  let dict = null, dictState = 'idle', sampleFn = null, sampleOK = false, micDenied = false, teSR = true;
   let onWords = null, finals = '', partial = '';
   const micReady = () => !!dict && !micDenied && !DB.helper && !(isServer && helperAway());
   let isNative = false, isServer = false, lastMicError = '', lastVoiceEnd = 0, held = null, holding = false;
@@ -157,19 +206,21 @@
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let framed = true;
     try { framed = window.top !== window.self; } catch (e) {}
     if (!SR || framed) return null;
-    const cb = {}; let r = null, on = false, everAudio = false, lastOff = 0, base = 0, words = [];
+    const cb = {}; let r = null, on = false, everAudio = false, lastOff = 0, base = 0, words = [], srLang = 'en-IN';
     isNative = true;
     const state = (st, reason) => { on = st === 'listening'; cb.s && cb.s({ state: st, reason }); };
     return {
       // everything heard up to now belongs to the teacher or an earlier turn
       mark() { base = words.length; },
+      // Telugu words are listened for in Telugu, everything else in Indian English
+      setLang(l) { srLang = l; },
       onPartial(f) { cb.p = f; }, onFinal(f) { cb.f = f; }, onWhole(f) { cb.w = f; }, onState(f) { cb.s = f; },
       start() {
         return new Promise((resolve, reject) => {
           if (on) return resolve();
           if (r) { const old = r; old.onresult = old.onerror = old.onstart = old.onend = null; try { old.abort(); } catch (e) {} }
           let settled = false; const mine = r = new SR(); base = 0; words = [];
-          r.lang = 'en-IN'; r.interimResults = true; r.continuous = isIOS; r.maxAlternatives = 1;
+          r.lang = srLang; r.interimResults = true; r.continuous = isIOS; r.maxAlternatives = 1;
           let audio = false;
           const heardSound = () => { if (!audio) { audio = true; everAudio = true; diag('audio'); } };
           r.onaudiostart = heardSound; r.onsoundstart = heardSound; r.onspeechstart = () => { heardSound(); diag('speech'); };
@@ -182,7 +233,7 @@
             words = all.trim().split(/\s+/).filter(Boolean); if (words.length < base) base = 0;
             const fresh = words.slice(base).join(' '); diag('got "' + fresh.slice(-18) + '"' + (lastFinal ? '.' : ''));
             if (fresh) cb.w && cb.w({ text: fresh, final: lastFinal }); };
-          r.onerror = ev => { diag('mic ' + ev.error); lastMicError = ev.error; const denied = ev.error === 'not-allowed' || ev.error === 'service-not-allowed';
+          r.onerror = ev => { diag('mic ' + ev.error); lastMicError = ev.error; if (ev.error === 'language-not-supported' && srLang !== 'en-IN') teSR = false; const denied = ev.error === 'not-allowed' || ev.error === 'service-not-allowed';
             if (!settled) { settled = true; reject({ code: denied ? (navigator.userActivation && !navigator.userActivation.isActive ? 'dismissed' : 'not_granted') : ev.error }); } };
           r.onend = () => { if (mine !== r) return; lastOff = Date.now(); diag('mic off'); if (!settled) { settled = true; reject({ code: 'ended' }); } state('idle', 'stopped'); };
           const go = () => { if (mine !== r) return; try { mine.start(); } catch (e) { if (!settled) { settled = true; diag('mic failed'); reject({ code: 'failed' }); } } };
@@ -278,7 +329,7 @@
       closeInput(); showChecking(); diag('send'); let text = '';
       const it = L.queue[L.i], ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 9000);
       try {
-        const res = await fetch(SP.url + '/transcribe?hint=' + encodeURIComponent(it ? it.speak : ''), { method: 'POST', cache: 'no-store', signal: ctl.signal,
+        const res = await fetch(SP.url + '/transcribe?hint=' + encodeURIComponent(it ? it.hint || it.speak : ''), { method: 'POST', cache: 'no-store', signal: ctl.signal,
           headers: { 'content-type': 'audio/wav', 'x-teacher-key': SP.key }, body: toWav(kept, rate) });
         const j = await res.json(); spState.fails = 0;
         if (j.resting) { spState.open = false; spState.opens = j.opens || ''; diag('helper resting'); }
@@ -341,12 +392,13 @@
   // must be called from a tap the first time; later calls are tried without one
   let continuous = false; // set when the browser will not restart the microphone without a tap: then it stays on for the whole lesson
   let tapFails = 0;
-  function startMic(fromTap) {
+  function startMic(fromTap, again) {
     finals = ''; partial = '';
     if (!micReady()) return Promise.resolve(false);
+    const cur = L.active && L.queue[L.i]; dict.setLang && dict.setLang(cur && cur.kind === 'tel' && teSR ? 'te-IN' : 'en-IN');
     if (dictState === 'listening') return new Promise(r => setTimeout(() => { dict.mark && dict.mark(); finals = ''; partial = ''; r(true); }, continuous ? 700 : 0));
     let p; try { p = dict.start(); } catch (e) { return Promise.resolve(false); }
-    return Promise.resolve(p).then(() => { tapFails = 0; return true; }, err => { if ((err && err.code === 'not_granted') || (fromTap && ++tapFails >= 2)) { micDenied = true; refreshMicNote(); } return false; });
+    return Promise.resolve(p).then(() => { tapFails = 0; return true; }, err => { if (err && err.code === 'language-not-supported' && !again) return startMic(fromTap, true); if ((err && err.code === 'not_granted') || (fromTap && ++tapFails >= 2)) { micDenied = true; refreshMicNote(); } return false; });
   }
   async function stopMic(force) { onDictState = null; if (continuous && !force) return; if ((isNative || isServer) && dictState === 'listening') micOffAt = Date.now() + 1; if (dict && (force || isNative || isServer || dictState === 'listening')) { try { await Promise.race([dict.stop(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} } }
 
@@ -387,7 +439,31 @@
     const ws = stem(want);
     return got.some(g => stem(g) === ws || (want.length >= 5 && lev(want, g) <= 1) || (want.length >= 8 && lev(want, g) <= 2));
   }
+  // Telugu answers are compared by sound, not spelling: the listener may write Telugu letters, or English letters for the same sounds
+  function soundKey(s) {
+    return teLatin(String(s || '').toLowerCase()).replace(/[^a-z]/g, '').replace(/ph/g, 'f').replace(/c(?!h)/g, 'k').replace(/([kgjtdpbsc])h+/g, '$1').replace(/q/g, 'k').replace(/w/g, 'v').replace(/z/g, 'j').replace(/x/g, 'ks')
+      .replace(/aa+|ah$/g, 'a').replace(/ee+|ii+|ea|y$/g, 'i').replace(/oo+|uu+/g, 'u').replace(/au|ou|ow/g, 'o').replace(/(.)\1+/g, '$1');
+  }
+  function dist(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  function teRight(it, heard) {
+    const strip = s => String(s || '').replace(/[^\u0C00-\u0C7F]/g, '');
+    if (strip(it.target) && strip(heard).includes(strip(it.target))) return true;
+    const want = soundKey(it.target); if (!want) return false;
+    const bones = s => s.replace(/[aeiou]/g, ''), allow = want.length <= 3 ? 0 : want.length <= 5 ? 1 : Math.floor(want.length * 0.3);
+    const toks = String(heard || '').toLowerCase().split(/[^a-z\u0C00-\u0C7F]+/).map(soundKey).filter(Boolean).slice(-12);
+    for (let a = 0; a < toks.length; a++) { let run = '';
+      for (let b = a; b < toks.length; b++) { run += toks[b]; if (run.length > want.length + allow + 2) break;
+        if (dist(run, want) <= allow || (bones(want).length >= 3 && bones(run) === bones(want) && Math.abs(run.length - want.length) <= 2)) return true; } }
+    return false;
+  }
   function isRight(it, heard) {
+    if (it.kind === 'tel') return teRight(it, heard);
     const got = normTokens(heard); if (!got.length) return false;
     if (it.kind === 'num') {
       const nums = numbersIn(got, true);
@@ -438,10 +514,16 @@
     if (it.grid) { rows.hidden = false; const [a, b] = it.grid; if (a === 1) { for (let k = 0; k < b; k += 10) addRow(Math.min(10, b - k)); } else for (let k = 0; k < a; k++) addRow(b); }
     else if (it.add) { rows.hidden = false; addRow(it.add[0], '', it.add[1]); }
     const other = $('other'); other.hidden = !it.other; other.textContent = it.other ? '🗣 ' + it.other : '';
-    $('say').textContent = it.target;
-    const sub = $('sub'); sub.hidden = !(DB.lang === 'te' && it.te); sub.textContent = it.te || '';
+    const say = $('say'); say.textContent = it.target; say.classList.toggle('te', it.kind === 'tel');
+    drawSub(); L.syncHelper();
     $('heard').textContent = '';
     drawTries(); drawDots();
+  }
+  // under the word: for a Telugu word, how to say it and what it means; for the rest, the Telugu meaning when the teacher explains in Telugu
+  function drawSub() {
+    const it = L.queue[L.i], sub = $('sub'); if (!it) return;
+    if (it.kind === 'tel') { sub.hidden = false; sub.textContent = it.lat + ' · ' + it.en; return; }
+    sub.hidden = !(DB.lang === 'te' && it.te); sub.textContent = it.te || '';
   }
   function drawTries() { [...$('tries').children].forEach((el, k) => el.className = k < L.tries ? 'used' : ''); }
   function drawDots() {
@@ -450,6 +532,9 @@
   }
   function teachParts(it, attempt) {
     const te = DB.lang === 'te', slow = attempt > 0;
+    // a Telugu word: English mode says what it means first, Telugu mode says only the word; said slowly, slower still when asked again
+    if (it.kind === 'tel') return attempt > 0 ? [{ t: tr('again'), l: DB.lang }, { t: it.speak, l: 'te', slow: 2 }]
+      : [te ? null : { t: it.en }, { t: it.speak, l: 'te', slow: true }];
     if (attempt > 0) return [{ t: tr('again'), l: DB.lang }, it.kind === 'talk' ? { t: tr('yousay'), l: DB.lang } : null, { t: it.speak, slow }];
     if (it.kind === 'talk') return te ? [{ t: T.te.isay, l: 'te' }, { t: it.other }, { t: T.te.yousay, l: 'te' }, { t: it.te, l: 'te' }, { t: T.te.say, l: 'te' }, { t: it.speak }]
       : [{ t: T.en.isay }, { t: it.other }, { t: T.en.yousay }, { t: it.speak }];
@@ -499,11 +584,12 @@
     await stopMic(); if (run !== L.run) return;
     if (L.nudges > 2) { setState('tap'); return; }
     setState('talk');
-    const ok = await speak([{ t: tr('nudge'), l: DB.lang }, { t: L.queue[L.i].speak, slow: true }]); if (!ok || run !== L.run) return;
+    const cur = L.queue[L.i], ok = await speak(cur.kind === 'tel' ? [{ t: tr('yousay'), l: DB.lang }, { t: cur.speak, l: 'te', slow: 2 }] : [{ t: tr('nudge'), l: DB.lang }, { t: cur.speak, slow: true }]); if (!ok || run !== L.run) return;
     listen(run);
   }
   // "Telugu" or "English" said by the child switches the teacher's language
   function langCommand(h) {
+    if (L.queue[L.i].kind === 'tel') return false; // here the child is meant to speak Telugu
     const it = L.queue[L.i], wantsTe = /\btelugu\b|తెలుగు/i.test(h) || (/[\u0C00-\u0C7F]{2,}/.test(h) && DB.lang !== 'te'), wantsEn = /^\s*(in |speak |say in )?english\s*(please)?\s*$/i.test(h);
     if (wantsTe && DB.lang !== 'te' && !/telugu/i.test(it.target)) { setLang('te', true); return true; }
     if (wantsEn && DB.lang !== 'en') { setLang('en', true); return true; }
@@ -561,7 +647,7 @@
     show('done'); speak([{ t: tr('done'), l: DB.lang }]);
   }
   function endLesson() { L.run++; hush(); clearTimers(); onWords = null; stopMic(true); continuous = false; releaseMic(); if (L.results.some(Boolean)) finish(); else { L.active = false; show('home'); } }
-  L.syncHelper = () => { const h = $('helper'); h.hidden = micReady() && !isIOS; $('helperNote').textContent = DB.helper ? 'Grown-up mode. Listen and tap.' : isServer && !micDenied && !spState.open ? restingText() + ' A grown-up can listen and tap.' : micReady() ? 'If the microphone misses it, a grown-up can tap.' : 'No microphone here. A grown-up listens and taps.'; };
+  L.syncHelper = () => { const h = $('helper'), cur = L.active && L.queue[L.i], tel = !!cur && cur.kind === 'tel'; h.hidden = micReady() && !isIOS && !tel; $('helperNote').textContent = DB.helper ? 'Grown-up mode. Listen and tap.' : isServer && !micDenied && !spState.open ? restingText() + ' A grown-up can listen and tap.' : micReady() ? 'If the microphone misses it, a grown-up can tap.' : 'No microphone here. A grown-up listens and taps.'; };
 
   $('mic').addEventListener('click', () => {
     if (!L.active) return;
@@ -581,7 +667,7 @@
   function setLang(l, reteach) {
     DB.lang = l; save();
     [['langEn', 'en'], ['langTe', 'te'], ['lLangEn', 'en'], ['lLangTe', 'te']].forEach(([id, v]) => $(id).setAttribute('aria-pressed', String(v === l)));
-    if (L.active) { $('sub').hidden = !(l === 'te' && L.queue[L.i].te); if (reteach) { L.run++; hush(); clearTimers(); onWords = null; teach(0); } }
+    if (L.active) { drawSub(); if (reteach) { L.run++; hush(); clearTimers(); onWords = null; teach(0); } }
   }
   [['langEn', 'en'], ['langTe', 'te'], ['lLangEn', 'en'], ['lLangTe', 'te']].forEach(([id, v]) => $(id).addEventListener('click', () => setLang(v, id[0] === 'l')));
 
@@ -618,7 +704,7 @@
     if (!items.length) { const li = document.createElement('li'); li.className = 'm'; li.textContent = 'Nothing here yet.'; ul.appendChild(li); return; }
     items.forEach(it => {
       const li = document.createElement('li'), w = document.createElement('span'), m = document.createElement('span'); w.className = 'w'; m.className = 'm';
-      w.textContent = it.target; const r = DB.items[it.key] || {};
+      w.textContent = it.label || it.target; if (it.kind === 'tel') w.classList.add('te'); const r = DB.items[it.key] || {};
       m.textContent = it.subj.name + ' · ' + it.topic.title + (withHeard && r.heard ? ' · heard “' + r.heard + '”' : '');
       li.append(w, m); ul.appendChild(li);
     });
@@ -664,5 +750,5 @@
   window.addEventListener('pagehide', () => { hush(); stopMic(true); releaseMic(); });
   $('ver').textContent = BUILD;
   setLang(DB.lang); show('home');
-  window.__teacher = { isRight, normTokens, numbersIn, SUBJECTS, ALL, L, DB: () => DB };
+  window.__teacher = { isRight, teLatin, soundKey, normTokens, numbersIn, SUBJECTS, ALL, L, DB: () => DB };
 })();
